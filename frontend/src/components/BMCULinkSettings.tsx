@@ -98,7 +98,7 @@ function ConnectionInfoPanel() {
           <div className="space-y-2 text-xs">
             {data.endpoints.map((ep) => (
               <div key={ep.ip} className="space-y-1">
-                <CopyableUrl label="BMB1 TCP" url={ep.tcp_url} />
+                <CopyableUrl label={t('settings.bmcuLink.tcpProtocol', 'BMB1 TCP')} url={ep.tcp_url} />
               </div>
             ))}
           </div>
