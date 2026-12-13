@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { memo } from 'react';
 import { Activity, AlertTriangle, Cable, ChevronRight, Clock3, Database, Radio } from 'lucide-react';
 import type { BMCUMonitorSummary, BMCUStreamDiagnostics, MonitorHealth } from '../../api/bmcuMonitors';
@@ -38,6 +39,7 @@ export const MonitorCard = memo(function MonitorCard({
   checkedAt: number;
   now: number;
 }) {
+  const { t } = useTranslation();
   return <Card className={`transition-colors ${active ? 'border-bambu-green/60 bg-bambu-green/5' : 'hover:border-bambu-gray-dark'}`}>
     <button type="button" aria-pressed={active} onClick={() => onSelect(monitor.deviceId)} className="w-full rounded-xl text-left">
       <CardContent className="p-4">
@@ -54,7 +56,7 @@ export const MonitorCard = memo(function MonitorCard({
           {monitor.replayPending != null && <span className="flex items-center gap-1.5"><Database className="h-3.5 w-3.5" />{monitor.replayPending} replay</span>}
           {monitor.anomalyCount != null && <span className="flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" />{monitor.anomalyCount} anomalies</span>}
         </div>
-        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-bambu-gray" title={monitor.lastSeenAt ? formatBMCUDateTime(monitor.lastSeenAt) : undefined}><Clock3 className="h-3 w-3" />Last report {monitor.lastSeenAt ? formatBMCUAge((now - bmcuTimestamp(monitor.lastSeenAt)) / 1000) : 'never'}</div>
+        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-bambu-gray" title={monitor.lastSeenAt ? formatBMCUDateTime(monitor.lastSeenAt) : undefined}><Clock3 className="h-3 w-3" />{t('settings.bmcuLink.monitorLastReport', 'Last report {{age}}', { age: monitor.lastSeenAt ? formatBMCUAge((now - bmcuTimestamp(monitor.lastSeenAt)) / 1000) : t('settings.bmcuLink.never', 'never') })}</div>
       </CardContent>
     </button>
     {active && <div className="space-y-3 px-4 pb-4 text-xs">
@@ -62,16 +64,16 @@ export const MonitorCard = memo(function MonitorCard({
         <span>UDP {streamError ? 'unavailable' : stream === undefined ? 'loading' : stream === null ? 'disabled' : streamOutdated ? 'update delayed' : stream.health}</span>
         {stream?.sourceAddress && <span className="font-mono">{stream.sourceAddress}</span>}
       </div>
-      {streamError && <p role="status" className="text-amber-400">UDP diagnostics could not be refreshed.</p>}
-      {stream && (stream.counters.gaps_detected != null || stream.counters.ingest_overflow != null) && <p className="text-bambu-gray">Since startup · Missing {stream.counters.gaps_detected?.toLocaleString() ?? '—'} · Dropped {stream.counters.ingest_overflow?.toLocaleString() ?? '—'}</p>}
+      {streamError && <p role="status" className="text-amber-400">{t('settings.bmcuLink.udpRefreshFailed', 'UDP diagnostics could not be refreshed.')}</p>}
+      {stream && (stream.counters.gaps_detected != null || stream.counters.ingest_overflow != null) && <p className="text-bambu-gray">{t('settings.bmcuLink.receiverLoss', 'Since startup · Missing {{missing}} · Dropped {{dropped}}', { missing: stream.counters.gaps_detected?.toLocaleString() ?? '—', dropped: stream.counters.ingest_overflow?.toLocaleString() ?? '—' })}</p>}
       {stream && <details className="group border-t border-bambu-dark-tertiary pt-3">
-        <summary className="cursor-pointer text-bambu-gray-light hover:text-white">Connection details</summary>
+        <summary className="cursor-pointer text-bambu-gray-light hover:text-white">{t('settings.bmcuLink.connectionDetails', 'Connection details')}</summary>
         <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
-          <div><dt className="text-bambu-gray">Queue depth</dt><dd className="mt-0.5 font-mono text-white">{stream.queueDepth.toLocaleString()}</dd></div>
-          <div><dt className="text-bambu-gray">Status checked (JST)</dt><dd className="mt-0.5 text-white">{checkedAt ? formatBMCUDateTime(checkedAt) : '—'}</dd></div>
+          <div><dt className="text-bambu-gray">{t('settings.bmcuLink.queueDepth', 'Queue depth')}</dt><dd className="mt-0.5 font-mono text-white">{stream.queueDepth.toLocaleString()}</dd></div>
+          <div><dt className="text-bambu-gray">{t('settings.bmcuLink.statusChecked', 'Status checked (JST)')}</dt><dd className="mt-0.5 text-white">{checkedAt ? formatBMCUDateTime(checkedAt) : '—'}</dd></div>
           {counters.map(([key, label]) => <div key={key}><dt className="text-bambu-gray">{label}</dt><dd className="mt-0.5 font-mono text-white">{stream.counters[key]?.toLocaleString() ?? '—'}</dd></div>)}
         </dl>
-        <p className="mt-2 text-bambu-gray">Counters since receiver startup</p>
+        <p className="mt-2 text-bambu-gray">{t('settings.bmcuLink.receiverCounters', 'Counters since receiver startup')}</p>
       </details>}
     </div>}
   </Card>;

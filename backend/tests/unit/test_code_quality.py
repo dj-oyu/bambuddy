@@ -6,6 +6,7 @@ that could cause runtime errors but aren't caught by normal tests.
 """
 
 import ast
+import re
 from collections import deque
 from pathlib import Path
 
@@ -428,7 +429,7 @@ class PrintQueueStatusWriteScanner:
                             self.findings.append((node.lineno, "bulk", self._value_repr(kw.value)))
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 lowered = node.value.lower()
-                if "update print_queue" in lowered and "status" in lowered:
+                if re.search(r"\bupdate\s+print_queue\b", lowered) and "status" in lowered:
                     self.findings.append((node.lineno, "rawsql", "<sql>"))
 
 

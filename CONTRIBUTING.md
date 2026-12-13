@@ -104,7 +104,7 @@ PR with GitHub CLI, verify that `gh repo set-default --view` reports
 ### Prerequisites
 
 - Python 3.11+
-- Node.js 20+
+- Node.js 22.12+
 - npm
 
 ### Backend Setup
