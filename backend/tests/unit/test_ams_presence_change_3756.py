@@ -182,11 +182,12 @@ class TestPrinterManager:
         with (
             patch("backend.app.services.printer_manager.BambuMQTTClient") as mock_client,
             patch.object(manager, "_schedule_async", side_effect=scheduled.append),
+            patch("backend.app.services.filament_spoof_engine.filament_spoof_engine.refresh_client"),
         ):
             mock_client.return_value.state.connected = True
             await manager.connect_printer(printer)
             mock_client.call_args.kwargs["on_ams_presence_change"](0, 2, True)
 
-        for coro in scheduled:
-            await coro
+            for coro in scheduled:
+                await coro
         assert received == [(7, 0, 2, True)]
