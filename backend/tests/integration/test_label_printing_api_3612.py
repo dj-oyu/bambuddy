@@ -199,7 +199,9 @@ class TestPrintEndpoint:
         await db_session.commit()
         driver = FakeDriver()
         with patched(driver):
-            job = await print_and_wait(async_client, {"spool_ids": [sp.id for sp in spools], **ROLL})
+            # This test forces a full garbage collection for every page. Give
+            # the six collections time to finish on shared CI runners.
+            job = await print_and_wait(async_client, {"spool_ids": [sp.id for sp in spools], **ROLL}, timeout=30.0)
         assert job["state"] == "done" and job["printed"] == 6
         assert driver.is_generator  # not a list of pre-rendered images
         assert len(driver.sizes) == 6
