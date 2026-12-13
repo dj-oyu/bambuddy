@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { BMCULinkSnapshot } from '../../api/bmcuMonitors';
 import type { AMSUnit } from '../../api/client';
@@ -222,6 +223,7 @@ export function SlotStateGrid({ links, elapsedSeconds = 0, outdated = false, dev
   liveConnected?: boolean;
   filamentUnits?: AMSUnit[];
 }) {
+  const { t } = useTranslation();
   const container = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<number, LoaderNodes>());
   const live = useRef<{ deviceId: string; links: BMCULinkSnapshot[]; at: number } | null>(null);
@@ -266,5 +268,5 @@ export function SlotStateGrid({ links, elapsedSeconds = 0, outdated = false, dev
     });
   }, [deviceId, renderLinks]);
 
-  return <Card><CardHeader><h2 className="font-semibold text-white">Loader state</h2><p className="mt-1 text-xs text-bambu-gray">Filament paths and buffer response</p></CardHeader><CardContent><div ref={container} className="grid gap-3 sm:grid-cols-2" /></CardContent></Card>;
+  return <Card><CardHeader><h2 className="font-semibold text-white">{t('settings.bmcuLink.loaderState', 'Loader state')}</h2><p className="mt-1 text-xs text-bambu-gray">{t('settings.bmcuLink.loaderDescription', 'Filament paths and buffer response')}</p></CardHeader><CardContent><div ref={container} className="grid gap-3 sm:grid-cols-2" /></CardContent></Card>;
 }

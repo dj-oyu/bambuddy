@@ -382,6 +382,7 @@ class TestManualScanUsesTheBaseline:
         a.filename = "mops.3mf"
         a.timelapse_path = None
         a.timelapse_baseline = baseline
+        a.timelapse_baseline_sizes = None
         a.started_at = datetime(2026, 7, 28, 20, 30, tzinfo=UTC)
         a.completed_at = datetime(2026, 7, 28, 21, 19, tzinfo=UTC)
         a.created_at = a.completed_at
