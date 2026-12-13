@@ -32,7 +32,7 @@ const NO_MATCH_PREFIX = 'No matching material/color. Waiting on ';
 // Its text runs to the next "; <label>: " or the end, because the filament list
 // itself is "; "-joined.
 const CLAUSE = new RegExp(
-  `(^|; )((?:[^;]*?: )?)(${FILAMENT_PREFIX}|${NO_MATCH_PREFIX.replace(/[./]/g, '\\$&')})(.*?)(?=; [^;:|]+: |$)`,
+  `(^|; )((?:[^;]*?: )?)(${FILAMENT_PREFIX}|${NO_MATCH_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(.*?)(?=; [^;:|]+: |$)`,
   'gs',
 );
 

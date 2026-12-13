@@ -178,6 +178,7 @@ EXTRA_COLUMN_WHITELIST = frozenset(
         "waiting_reason",
         "billing_run_id",
         "color_substitutions",
+        "preheat_note",
     }
 )
 

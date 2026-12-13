@@ -766,7 +766,7 @@ export function QueueTimelineView({
                         segments={filament.segments}
                         markers={filament.markers}
                         rangeStartMs={rangeStartMs}
-                        rangeMs={RANGE_MS}
+                        rangeMs={rangeMs}
                         height={FILAMENT_LANE_HEIGHT_PX}
                         warningItemIds={filament.warningItemIds}
                         onMarkerClick={(marker, anchor) => {
