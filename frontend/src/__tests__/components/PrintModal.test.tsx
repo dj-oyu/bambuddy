@@ -704,28 +704,23 @@ describe('PrintModal', () => {
 
   describe('busy printer handling (#622)', () => {
     beforeEach(() => {
-      // Set up per-printer statuses: printer 1 RUNNING, printer 2 IDLE, printer 3 FINISH
+      const statuses = ['RUNNING', 'IDLE', 'FINISH'].map((state, index) => ({
+        id: index + 1,
+        connected: true,
+        state,
+        stg_cur_name: null,
+        ams: [],
+        vt_tray: [],
+        nozzles: [],
+      }));
       server.use(
-        http.get('/api/v1/printers/:id/status', ({ params }) => {
-          const id = Number(params.id);
-          if (id === 1) {
-            return HttpResponse.json({
-              id, connected: true, state: 'RUNNING', stg_cur_name: null,
-              ams: [], vt_tray: [], nozzles: [],
-            });
-          }
-          if (id === 2) {
-            return HttpResponse.json({
-              id, connected: true, state: 'IDLE', stg_cur_name: null,
-              ams: [], vt_tray: [], nozzles: [],
-            });
-          }
-          // printer 3
-          return HttpResponse.json({
-            id, connected: true, state: 'FINISH', stg_cur_name: null,
-            ams: [], vt_tray: [], nozzles: [],
-          });
-        })
+        http.get('/api/v1/printers/:id/status', ({ params }) =>
+          HttpResponse.json(statuses.find(({ id }) => id === Number(params.id))),
+        ),
+        http.get('*/api/v1/bulk/printer-statuses', ({ request }) => {
+          const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(',').map(Number);
+          return HttpResponse.json(statuses.filter(({ id }) => ids.includes(id)));
+        }),
       );
     });
 
@@ -739,11 +734,9 @@ describe('PrintModal', () => {
         />
       );
 
-      await waitFor(() => {
-        expect(screen.getByText('Printing')).toBeInTheDocument();
-        expect(screen.getByText('Idle')).toBeInTheDocument();
-        expect(screen.getByText('Finished')).toBeInTheDocument();
-      });
+      expect(await screen.findByText('Printing', {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(await screen.findByText('Idle')).toBeInTheDocument();
+      expect(await screen.findByText('Finished')).toBeInTheDocument();
     });
 
     it('allows selecting a busy printer in create mode', async () => {
@@ -3828,8 +3821,14 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
       const custom = await screen.findAllByRole('checkbox', { name: /custom mapping/i });
       expect(custom).toHaveLength(2);
       for (const box of custom) await user.click(box);
-      await waitFor(() => expect(document.querySelectorAll('select')).toHaveLength(2));
-      return Array.from(document.querySelectorAll('select'));
+      return waitFor(() => {
+        const selectors = screen.getAllByRole('combobox').filter((element): element is HTMLSelectElement =>
+          element instanceof HTMLSelectElement &&
+          Array.from(element.options).some((option) => option.text === '-- Select slot --'),
+        );
+        expect(selectors).toHaveLength(2);
+        return selectors;
+      });
     };
 
     it("saves each printer's picked spool as its forced filament", async () => {

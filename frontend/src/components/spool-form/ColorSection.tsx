@@ -10,21 +10,6 @@ import { matchCatalogColors, allBrandCatalogColors, sortCatalogColors } from './
 import type { CatalogColorOrder } from './catalogColors';
 import { loadCatalogColorOrder, saveCatalogColorOrder } from './utils';
 
-function toCatalogDisplayColor(
-  color: ColorSectionProps['catalogColors'][number],
-): CatalogDisplayColor {
-  // Keep RRGGBBAA intact. In particular, a transparent catalog entry must
-  // remain distinguishable from opaque black after it is selected (#1545).
-  return {
-    name: color.color_name,
-    hex: color.hex_color.replace(/^#/, '').trim(),
-    manufacturer: color.manufacturer,
-    material: typeof color.material === 'string' ? color.material : undefined,
-    extra_colors: color.extra_colors ?? null,
-    effect_type: color.effect_type ?? null,
-  };
-}
-
 /** Parse user paste from 3dfilamentprofiles.com etc.: split on commas/whitespace,
  *  drop the leading `#`, accept 6/8-char hex, lowercase. Returns null when no
  *  valid stops are found. Mirrors the server-side validator output. */
