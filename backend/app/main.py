@@ -4810,6 +4810,7 @@ async def _rerun_slot_weights(printer_id: int) -> None:
     at remain -1 never changes), so slot_filament_weight re-runs it when the
     print is over or Spoolman answers again.
     """
+    from backend.app.services.printer_lifecycle import PRINTING_OR_PAUSED_STATES
     from backend.app.services.usage_tracker import printer_is_charging
 
     status = printer_manager.get_status(printer_id)
@@ -4820,7 +4821,9 @@ async def _rerun_slot_weights(printer_id: int) -> None:
     raw = status.raw_data if isinstance(status.raw_data, dict) else {}
     ams_raw = raw.get("ams")
     ams_data = ams_raw.get("ams", []) if isinstance(ams_raw, dict) else ams_raw if isinstance(ams_raw, list) else []
-    printing = printer_is_charging(printer_id) or (getattr(status, "state", "") or "").upper() in ("RUNNING", "PAUSE")
+    printing = (
+        printer_is_charging(printer_id) or (getattr(status, "state", "") or "").upper() in PRINTING_OR_PAUSED_STATES
+    )
     await _sync_slot_weights(printer_id, ams_data, printing)
 
 
