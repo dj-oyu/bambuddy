@@ -703,7 +703,7 @@ describe('PrintModal', () => {
   });
 
   describe('busy printer handling (#622)', () => {
-    beforeEach(() => {
+    function mockPrinterStatuses(firstPrinter: { connected?: boolean; state?: string | null; stg_cur_name?: string } = {}) {
       const statuses = ['RUNNING', 'IDLE', 'FINISH'].map((state, index) => ({
         id: index + 1,
         connected: true,
@@ -712,6 +712,7 @@ describe('PrintModal', () => {
         ams: [],
         vt_tray: [],
         nozzles: [],
+        ...(index === 0 ? firstPrinter : {}),
       }));
       server.use(
         http.get('/api/v1/printers/:id/status', ({ params }) =>
@@ -722,7 +723,9 @@ describe('PrintModal', () => {
           return HttpResponse.json(statuses.filter(({ id }) => ids.includes(id)));
         }),
       );
-    });
+    }
+
+    beforeEach(() => mockPrinterStatuses());
 
     it('shows state badges on printers in create mode', async () => {
       render(
@@ -813,14 +816,7 @@ describe('PrintModal', () => {
     });
 
     it('shows Offline badge for disconnected printers', async () => {
-      server.use(
-        http.get('/api/v1/printers/:id/status', () => {
-          return HttpResponse.json({
-            connected: false, state: null, stg_cur_name: null,
-            ams: [], vt_tray: [], nozzles: [],
-          });
-        })
-      );
+      mockPrinterStatuses({ connected: false, state: null });
 
       render(
         <PrintModal
@@ -838,14 +834,7 @@ describe('PrintModal', () => {
     });
 
     it('shows calibration stage name when printer is calibrating', async () => {
-      server.use(
-        http.get('/api/v1/printers/:id/status', () => {
-          return HttpResponse.json({
-            connected: true, state: 'RUNNING', stg_cur_name: 'Auto bed leveling',
-            ams: [], vt_tray: [], nozzles: [],
-          });
-        })
-      );
+      mockPrinterStatuses({ stg_cur_name: 'Auto bed leveling' });
 
       render(
         <PrintModal

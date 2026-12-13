@@ -90,9 +90,9 @@ describe('matchCatalogColors (today)', () => {
     expect(names(r)).toEqual(['PETG Basic White', 'PETG HF Grey', 'Untyped Pink']);
   });
 
-  it('maps hex without # and caps it at 6 chars', () => {
+  it('maps hex without # and preserves the alpha channel', () => {
     const r = matchCatalogColors([e('Acme', 'X', 'PLA', { hex_color: '#AABBCCDD' })], 'Acme', 'PLA', '');
-    expect(r[0].hex).toBe('AABBCC');
+    expect(r[0].hex).toBe('AABBCCDD');
   });
 
   describe("trailing '+' branch", () => {
