@@ -5398,9 +5398,9 @@ class BambuMQTTClient:
     def _update_state(self, data: dict):
         """Update printer state from message data."""
         _previous_state = self.state.state
+        cutter_report_at = self.state.cutter_report_at
         if "hms" in data or "print_error" in data:
             # Do not act on a partially rebuilt list.
-            cutter_report_at = self.state.cutter_report_at
             self.state.cutter_report_at = 0.0
 
         # #2547: instrumentation only — runs before any state mutation so the
