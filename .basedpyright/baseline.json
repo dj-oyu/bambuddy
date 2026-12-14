@@ -1776,14 +1776,6 @@
             {
                 "code": "reportArgumentType",
                 "range": {
-                    "startColumn": 36,
-                    "endColumn": 57,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
                     "startColumn": 20,
                     "endColumn": 42,
                     "lineCount": 1
@@ -2816,16 +2808,6 @@
                 "range": {
                     "startColumn": 41,
                     "endColumn": 47,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./backend/app/services/hms_retry.py": [
-            {
-                "code": "reportOptionalOperand",
-                "range": {
-                    "startColumn": 17,
-                    "endColumn": 25,
                     "lineCount": 1
                 }
             }
