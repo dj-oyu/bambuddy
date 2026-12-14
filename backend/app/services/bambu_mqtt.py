@@ -24,6 +24,7 @@ import paho.mqtt.client as mqtt
 
 from backend.app.services.hms_actions import HMSAction, get_actions_for_error_code
 from backend.app.services.hms_errors import alert_level_from_print_error, describe_fault
+from backend.app.services.printer_lifecycle import TERMINAL_GCODE_STATES
 from backend.app.services.slot_filament_weight import FilamentWeight
 from backend.app.utils.ams_drying import ACTIVE_DRY_STATUSES, DRY_COUNTDOWN_STALL_SECONDS
 from backend.app.utils.ams_humidity import ams_humidity_percent
@@ -5413,7 +5414,7 @@ class BambuMQTTClient:
         # Update state fields
         if "gcode_state" in data:
             self.state.state = data["gcode_state"]
-            if self.state.state in {"RUNNING", "FINISH", "FAILED", "IDLE"}:
+            if self.state.state == "RUNNING" or self.state.state in TERMINAL_GCODE_STATES:
                 self.state.cutter_pause = False
                 self.state.cutter_report_at = 0.0
         if "gcode_file" in data:
