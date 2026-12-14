@@ -195,7 +195,7 @@ class HmsRetryTracker:
             ep.code_present = present
 
             # ---- resolution: code gone -------------------------------------
-            if not present:
+            if severity is None:
                 if print_active:
                     actions.extend(self._close(key, ep, print_active=True))
                     continue

@@ -10491,7 +10491,7 @@ async def _hms_auto_continue_loop() -> None:
                     # The retry watch owns these (clear + requeue with backoff
                     # and escalation); two watches commanding one fault would
                     # race. Cutter pauses always require verified return.
-                    owned_elsewhere=_HMS_AUTO_CLEAR_CODES | {_CUTTER_CODE},
+                    owned_elsewhere=frozenset(_HMS_AUTO_CLEAR_CODES | {_CUTTER_CODE}),
                 )
                 for action in actions:
                     if action.kind == CONTINUE_NOW:
