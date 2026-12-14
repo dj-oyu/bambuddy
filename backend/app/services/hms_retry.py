@@ -152,6 +152,7 @@ class HmsRetryTracker:
         print_active: bool,
         autoclear_present: dict[str, int],
         other_serious: list[str],
+        hold_reason: str = "",
     ) -> list[Action]:
         """Evaluate one printer observation.
 
@@ -210,10 +211,11 @@ class HmsRetryTracker:
             ep.absent_since = None
 
             # ---- severity gate ----------------------------------------------
-            blocked = ""
+            blocked = hold_reason
             if other_serious:
-                blocked = "serious/fatal HMS co-present: " + "; ".join(other_serious[:3])
-            elif severity < ep.baseline_severity:
+                prefix = f"{blocked}. " if blocked else ""
+                blocked = prefix + "serious/fatal HMS co-present: " + "; ".join(other_serious[:3])
+            elif not blocked and severity < ep.baseline_severity:
                 blocked = f"severity worsened ({ep.baseline_severity} -> {severity})"
             if blocked:
                 ep.blocked_reason = blocked

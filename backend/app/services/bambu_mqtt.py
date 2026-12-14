@@ -1351,6 +1351,10 @@ class PrinterState:
     gcode_file: str | None = None
     subtask_id: str | None = None
     hms_errors: list = field(default_factory=list)  # List of HMSError
+    # A cleared print_error is not a cutter position report. Keep this pause
+    # protected from other automation until the printer leaves PAUSE.
+    cutter_pause: bool = False
+    cutter_report_at: float = 0.0
     kprofiles: list = field(default_factory=list)  # List of KProfile
     sdcard: bool = False  # SD card inserted
     # Whether the printer has ever actually told us about `sdcard`. Without this
@@ -2424,6 +2428,7 @@ class BambuMQTTClient:
             self._connect_failures = 0
             # First, before anything here publishes on the new connection.
             self._drop_previous_connection_commands(client)
+            self.state.cutter_report_at = 0.0
             self.state.connected = True
             self.last_connect_error = None
             self.last_connect_error_name = None
@@ -5393,6 +5398,10 @@ class BambuMQTTClient:
     def _update_state(self, data: dict):
         """Update printer state from message data."""
         _previous_state = self.state.state
+        if "hms" in data or "print_error" in data:
+            # Do not act on a partially rebuilt list.
+            cutter_report_at = self.state.cutter_report_at
+            self.state.cutter_report_at = 0.0
 
         # #2547: instrumentation only — runs before any state mutation so the
         # frame carrying an end-of-print signal is logged as it arrived.
@@ -5404,6 +5413,9 @@ class BambuMQTTClient:
         # Update state fields
         if "gcode_state" in data:
             self.state.state = data["gcode_state"]
+            if self.state.state in {"RUNNING", "FINISH", "FAILED", "IDLE"}:
+                self.state.cutter_pause = False
+                self.state.cutter_report_at = 0.0
         if "gcode_file" in data:
             self.state.gcode_file = data["gcode_file"]
             self.state.current_print = data["gcode_file"]
@@ -6332,6 +6344,20 @@ class BambuMQTTClient:
                                     description=describe_fault(f"{print_error:08X}", self.serial_number[:3]),
                                 )
                             )
+
+        if self.state.state == "PAUSE" and any(
+            getattr(e, "full_code", "") == "0300800B" for e in self.state.hms_errors
+        ):
+            self.state.cutter_pause = True
+        if "print_error" in data:
+            if data["print_error"] == 0x0300800B:
+                self.state.cutter_report_at = time.monotonic()
+            elif self.state.cutter_pause and cutter_report_at:
+                logger.info(
+                    "[%s] Cutter pause: print_error=%s, return unverified", self.serial_number, data["print_error"]
+                )
+        elif "hms" in data and self.state.state == _previous_state:
+            self.state.cutter_report_at = cutter_report_at
 
         # Parse home_flag first so SD-card detection below can prefer it.
         # Bit 8 = HAS_SDCARD_NORMAL, bit 9 = HAS_SDCARD_ABNORMAL, bit 11 = store-to-SD,
@@ -8693,13 +8719,16 @@ class BambuMQTTClient:
         logger.info("[%s] Sent resume print command", self.serial_number)
         return True
 
-    def clear_hms_errors(self) -> bool:
-        """Clear HMS/print errors on the printer and locally."""
+    def clear_hms_errors(self, *, preserve_report: bool = False) -> bool:
+        """Clear printer errors. With preserve_report, wait for MQTT to update the local list."""
         if not self._client or not self.state.connected:
             logger.warning("[%s] Cannot clear HMS errors: not connected", self.serial_number)
             return False
 
         command = {"print": {"command": "clean_print_error", "sequence_id": "0"}}
+        if preserve_report:
+            # A broker accepting the command says nothing about the mechanism.
+            return self.publish_raw(self.topic_publish, json.dumps(command), qos=1)
         self._client.publish(self.topic_publish, json.dumps(command), qos=1)
         self.state.hms_errors = []
         logger.info("[%s] Sent clear HMS errors command", self.serial_number)

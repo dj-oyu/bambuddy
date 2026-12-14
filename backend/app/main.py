@@ -603,6 +603,9 @@ _HMS_AUTO_CLEAR_CODES = {
 # legacy edge-triggered auto-clear with the 3/600s rate limit, exactly as
 # before (fail-safe fallback for upstream-merge accidents).
 _HMS_RETRY_ENABLED = os.environ.get("BAMBUDDY_HMS_RETRY", "1") != "0"
+_CUTTER_CODE = "0300_800B"
+_CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "1") == "1"
+_BMCU_MISMATCH_CODES = {"0500040000010044", "0501040000010044"}
 _HMS_RETRY_TICK_S = float(os.environ.get("BAMBUDDY_HMS_RETRY_TICK_S", "15"))
 # After an HMS auto-clear with nothing to resume, the requeue helper polls the
 # demonstrably-idle gate stack for this long before giving up. If the ONLY
@@ -629,6 +632,10 @@ def _attempt_hms_auto_clear(printer_id: int, short_code: str) -> bool:
     if not client:
         return False
 
+    if short_code == _CUTTER_CODE or _cutter_guarded(client.state):
+        log.warning("[HMS] Holding %s on printer %s: cutter return unverified", short_code, printer_id)
+        return False
+
     # Log the error's meaning BEFORE clearing it: auto-clear otherwise hides
     # the text from humans entirely (2026-07-13 runout: nobody read 800B's
     # "cutter is stuck / check filament sensor cable" hint until 9h later).
@@ -651,7 +658,7 @@ def _attempt_hms_auto_clear(printer_id: int, short_code: str) -> bool:
     # `gcode_state` attribute. The old getattr(..., "gcode_state") read
     # always returned None, so this resume branch never fired and the
     # requeue helper's idle check silently passed for every state.
-    if cleared and getattr(client.state, "state", None) == "PAUSE":
+    if cleared and getattr(client.state, "state", None) == "PAUSE" and not _cutter_guarded(client.state):
         resumed = client.resume_print()
     log.info(
         "[HMS] Auto-cleared %s on printer %s (cleared=%s, resumed=%s)",
@@ -660,7 +667,7 @@ def _attempt_hms_auto_clear(printer_id: int, short_code: str) -> bool:
         cleared,
         resumed,
     )
-    if cleared and not resumed:
+    if cleared and not resumed and not _cutter_guarded(client.state):
         # The BMCU 409D fires during print start and the printer rejects the
         # job while staying IDLE — nothing to resume. Requeue the stuck item
         # so the scheduler re-sends the print now that the error is cleared.
@@ -10107,10 +10114,6 @@ def _hms_status_inputs(status) -> tuple[dict[str, int], list[str]]:
     # BMCU reports these two mismatch notifications alongside the 409D
     # start rejection. Ignore only the exact observed HMS codes and only while
     # an allowlisted 409D is present; standalone faults still hold the queue.
-    bmcu_mismatch_companions = {
-        "0500040000010044",
-        "0501040000010044",
-    }
     ignore_bmcu_mismatch = os.environ.get("BAMBUDDY_HMS_BMCU_MISMATCH_COMPANIONS", "1") != "0" and any(
         _hms_short_code(err.attr, err.code) in _HMS_AUTO_CLEAR_CODES
         and _hms_short_code(err.attr, err.code) in {"0500_409D", "0501_409D", "0502_409D", "0503_409D"}
@@ -10120,7 +10123,7 @@ def _hms_status_inputs(status) -> tuple[dict[str, int], list[str]]:
     other_serious: list[str] = []
     for err in errors:
         short = _hms_short_code(err.attr, err.code)
-        if ignore_bmcu_mismatch and (getattr(err, "full_code", "") or "").upper() in bmcu_mismatch_companions:
+        if ignore_bmcu_mismatch and (getattr(err, "full_code", "") or "").upper() in _BMCU_MISMATCH_CODES:
             continue
         if short in companions:
             continue
@@ -10136,6 +10139,75 @@ def _hms_status_inputs(status) -> tuple[dict[str, int], list[str]]:
                 desc = None
             other_serious.append(f"{short} (sev {err.severity}): {desc or 'no description'}")
     return autoclear_present, other_serious
+
+
+def _cutter_guarded(status) -> bool:
+    """Block both background resume paths even if the alert disappears during PAUSE."""
+    return getattr(status, "cutter_pause", False) is True or any(
+        _hms_short_code(e.attr, e.code) == _CUTTER_CODE for e in getattr(status, "hms_errors", []) or []
+    )
+
+
+def _cutter_clear_job(status) -> str | None:
+    if not (_CUTTER_CLEAR_ENABLED and _CUTTER_CODE in _HMS_AUTO_CLEAR_CODES):
+        return None
+    if not status.connected or status.state != "PAUSE" or not status.cutter_pause:
+        return None
+    if not status.cutter_report_at or not 0 <= time.monotonic() - status.cutter_report_at <= 30:
+        return None
+    job = str(status.subtask_id)
+    if not job.isascii() or not job.isdecimal() or len(job) > 32 or not int(job):
+        return None
+    # clean_print_error has no target code. Only the two exact, known BMCU
+    # notices may coexist here. Even a second allowlisted error must block.
+    allow_mismatch = os.environ.get("BAMBUDDY_HMS_BMCU_MISMATCH_COMPANIONS", "1") != "0"
+    found = False
+    for error in status.hms_errors:
+        if allow_mismatch and error.full_code in _BMCU_MISMATCH_CODES:
+            continue
+        if found or error.full_code != "0300800B" or error.severity != 2 or str(error.job_id) != job:
+            return None
+        found = True
+    return job if found else None
+
+
+def _reserve_cutter_clear(printer_id: int, job: str) -> bool:
+    # Reserve before publish. Never replay after a restart or ambiguous MQTT failure.
+    directory = app_settings.base_dir / "cutter-clears"
+    try:
+        directory.mkdir(exist_ok=True)
+        (directory / f"{printer_id}-{job}").touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    except OSError:
+        logging.getLogger(__name__).exception("[HMS] Cutter clear reservation failed for printer %s", printer_id)
+        return False
+    return True
+
+
+async def _guard_cutter_pause(printer_id: int, status, present: dict[str, int]) -> str:
+    if not present or not _cutter_guarded(status):
+        return ""
+    # A clean_print_error ACK, print_error=0, missing HMS, and a catalog
+    # RESUME button are all insufficient evidence of physical cutter return.
+    # Keep the ordinary retry tracker in HELD for the entire pause.
+    reason = "cutter return unverified; manual inspection and resume required"
+    if _CUTTER_CODE not in present:
+        return reason
+    job = _cutter_clear_job(status)
+    if job is None or not await asyncio.to_thread(_reserve_cutter_clear, printer_id, job):
+        return reason
+    client = printer_manager.get_client(printer_id)
+    if not client or client.state is not status or _cutter_clear_job(client.state) != job:
+        return reason
+    log = logging.getLogger(__name__)
+    log.warning("[HMS] 0300_800B cutter stuck on printer %s job %s: clear once, no resume", printer_id, job)
+    try:
+        sent = client.clear_hms_errors(preserve_report=True)
+    except Exception:
+        log.exception("[HMS] Cutter clear failed on printer %s", printer_id)
+        sent = False
+    return ("clear requested" if sent else "clear send failed") + ", " + reason
 
 
 async def _notify_hms_escalation(printer_id: int, action) -> None:
@@ -10159,7 +10231,10 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
         printer_name = printer.name if printer else f"Printer {printer_id}"
 
         lines = [f"HMS {action.code}: {description or 'no description'}"]
-        if action.blocked_reason:
+        if action.code == _CUTTER_CODE:
+            lines.append(f"Auto-resume HELD: {action.blocked_reason}")
+            lines.append("Check the cutter and resume manually only after verifying its return.")
+        elif action.blocked_reason:
             lines.append(f"Auto-retry HELD: {action.blocked_reason}")
             lines.append("Not clearing errors / dispatching while the printer reports a serious fault.")
         else:
@@ -10168,7 +10243,8 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
                 "(cleared, requeued, but the print never started)."
             )
             lines.append("Retries continue automatically with backoff.")
-        lines.append("Suggested action: power-cycle the BMCU/AMS, then check the queue.")
+        if action.code != _CUTTER_CODE:
+            lines.append("Suggested action: power-cycle the BMCU/AMS, then check the queue.")
 
         from sqlalchemy import func as sa_func
 
@@ -10213,7 +10289,9 @@ async def _notify_hms_recovery(printer_id: int, action) -> None:
         result = await db.execute(select(Printer).where(Printer.id == printer_id))
         printer = result.scalar_one_or_none()
         printer_name = printer.name if printer else f"Printer {printer_id}"
-        if action.print_active:
+        if action.code == _CUTTER_CODE:
+            detail = "The printer no longer reports the cutter error. This does not confirm cutter return or resume."
+        elif action.print_active:
             detail = (
                 f"HMS {action.code} is gone and the printer is printing again "
                 f"(after {action.failures} failed attempts over {minutes:.0f} min). "
@@ -10229,7 +10307,9 @@ async def _notify_hms_recovery(printer_id: int, action) -> None:
         await notification_service.on_printer_error(
             printer_id,
             printer_name,
-            f"HMS auto-recovery succeeded ({action.code})",
+            f"HMS no longer reported ({action.code})"
+            if action.code == _CUTTER_CODE
+            else f"HMS auto-recovery succeeded ({action.code})",
             db,
             detail,
         )
@@ -10248,6 +10328,7 @@ async def _hms_retry_loop() -> None:
             # of the fleet for this tick.
             try:
                 autoclear_present, other_serious = _hms_status_inputs(status)
+                hold = await _guard_cutter_pause(printer_id, status, autoclear_present)
                 actions = hms_retry.tick(
                     printer_id,
                     now=now,
@@ -10255,6 +10336,7 @@ async def _hms_retry_loop() -> None:
                     print_active=printer_lifecycle.print_process_active(status),
                     autoclear_present=autoclear_present,
                     other_serious=other_serious,
+                    hold_reason=hold,
                 )
                 for action in actions:
                     if action.kind == ATTEMPT:
@@ -10318,6 +10400,8 @@ def _execute_hms_continue(printer_id: int, action) -> bool:
 
     client = printer_manager.get_client(printer_id)
     if not client:
+        return False
+    if action.short_code == _CUTTER_CODE or _cutter_guarded(client.state):
         return False
     if not action.full_code:
         # Without the canonical hex identifier the firmware silently rejects
@@ -10406,9 +10490,8 @@ async def _hms_auto_continue_loop() -> None:
                     errors=_paused_errors_for(status),
                     # The retry watch owns these (clear + requeue with backoff
                     # and escalation); two watches commanding one fault would
-                    # race. 0300_800B lives there, and the companion fix above
-                    # is what unblocks it.
-                    owned_elsewhere=_HMS_AUTO_CLEAR_CODES,
+                    # race. Cutter pauses always require verified return.
+                    owned_elsewhere=_HMS_AUTO_CLEAR_CODES | {_CUTTER_CODE},
                 )
                 for action in actions:
                     if action.kind == CONTINUE_NOW:
@@ -10453,9 +10536,10 @@ def start_hms_retry_watch() -> None:
     if _HMS_RETRY_ENABLED and _hms_retry_task is None:
         _hms_retry_task = asyncio.create_task(_hms_retry_loop())
         logging.getLogger(__name__).info(
-            "HMS retry watch started (tick %.0fs, codes: %s)",
+            "HMS retry watch started (tick %.0fs, codes: %s, cutter clear once=%s, cutter resume=held)",
             _HMS_RETRY_TICK_S,
             ",".join(sorted(_HMS_AUTO_CLEAR_CODES)) or "none",
+            _CUTTER_CLEAR_ENABLED and _CUTTER_CODE in _HMS_AUTO_CLEAR_CODES,
         )
 
 
