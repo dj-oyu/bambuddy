@@ -605,7 +605,7 @@ _HMS_AUTO_CLEAR_CODES = {
 _HMS_RETRY_ENABLED = os.environ.get("BAMBUDDY_HMS_RETRY", "1") != "0"
 _CUTTER_CODE = "0300_800B"
 _CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "1") == "1"
-_BMCU_MISMATCH_CODES = {"0500040000010044", "0501040000010044"}
+_BMCU_MISMATCH_CODES = frozenset({"0500040000010044", "0501040000010044"})
 _HMS_RETRY_TICK_S = float(os.environ.get("BAMBUDDY_HMS_RETRY_TICK_S", "15"))
 # After an HMS auto-clear with nothing to resume, the requeue helper polls the
 # demonstrably-idle gate stack for this long before giving up. If the ONLY

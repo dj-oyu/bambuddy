@@ -462,7 +462,7 @@ class TestPrintQueueStatusFence:
     def test_all_status_writes_are_allowlisted(self):
         found: dict[tuple[str, str, str, str], list[int]] = {}
         for py_file in get_python_files(BACKEND_DIR):
-            rel = str(py_file.relative_to(BACKEND_DIR))
+            rel = py_file.relative_to(BACKEND_DIR).as_posix()
             for func, lineno, kind, value in find_pq_status_writes(py_file):
                 found.setdefault((rel, func, kind, value), []).append(lineno)
 
@@ -589,7 +589,7 @@ class TestGcodeStateVocabularyFence:
     def test_all_state_literal_sets_are_allowlisted(self):
         found: dict[tuple[str, str, tuple[str, ...]], list[int]] = {}
         for py_file in get_python_files(BACKEND_DIR):
-            rel = str(py_file.relative_to(BACKEND_DIR))
+            rel = py_file.relative_to(BACKEND_DIR).as_posix()
             if rel == "services/printer_lifecycle.py":
                 continue  # the vocabulary's single home
             for func, lineno, values in find_gcode_state_literals(py_file):
