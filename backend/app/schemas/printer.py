@@ -705,6 +705,10 @@ class PrinterStatus(BaseModel):
     temperatures: dict | None = None
     cover_url: str | None = None
     hms_errors: list[HMSErrorResponse] = []
+    cutter_pause: bool = Field(
+        default=False,
+        description="Bambuddy observed 0300800B during the current pause, even if the printer cleared the error.",
+    )
     ams: list[AMSUnit] = []
     ams_exists: bool = False
     vt_tray: list[AMSTray] = []  # Virtual tray / external spool(s)

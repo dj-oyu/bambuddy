@@ -604,7 +604,8 @@ _HMS_AUTO_CLEAR_CODES = {
 # before (fail-safe fallback for upstream-merge accidents).
 _HMS_RETRY_ENABLED = os.environ.get("BAMBUDDY_HMS_RETRY", "1") != "0"
 _CUTTER_CODE = "0300_800B"
-_CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "1") == "1"
+# Keep the printer's prompt visible by default so the operator can inspect and resume.
+_CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "0") == "1"
 _BMCU_MISMATCH_CODES = frozenset({"0500040000010044", "0501040000010044"})
 _HMS_RETRY_TICK_S = float(os.environ.get("BAMBUDDY_HMS_RETRY_TICK_S", "15"))
 # After an HMS auto-clear with nothing to resume, the requeue helper polls the
@@ -10138,6 +10139,15 @@ def _hms_status_inputs(status) -> tuple[dict[str, int], list[str]]:
             except Exception:
                 desc = None
             other_serious.append(f"{short} (sev {err.severity}): {desc or 'no description'}")
+    # Keep the episode open if the firmware clears print_error while still
+    # paused. Use the latch for tracking only; _cutter_clear_job still
+    # requires a fresh matching error before any command can be sent.
+    if (
+        _CUTTER_CODE in _HMS_AUTO_CLEAR_CODES
+        and getattr(status, "state", None) == "PAUSE"
+        and getattr(status, "cutter_pause", False) is True
+    ):
+        autoclear_present.setdefault(_CUTTER_CODE, 2)
     return autoclear_present, other_serious
 
 
@@ -10232,8 +10242,9 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
 
         lines = [f"HMS {action.code}: {description or 'no description'}"]
         if action.code == _CUTTER_CODE:
-            lines.append(f"Auto-resume HELD: {action.blocked_reason}")
-            lines.append("Check the cutter and resume manually only after verifying its return.")
+            lines.append(action.blocked_reason)
+            lines.append("Check that the cutter lever has returned, then use Resume on the printer or in Bambuddy.")
+            lines.append(f"API resume: POST /api/v1/printers/{printer_id}/print/resume")
         elif action.blocked_reason:
             lines.append(f"Auto-retry HELD: {action.blocked_reason}")
             lines.append("Not clearing errors / dispatching while the printer reports a serious fault.")
@@ -10264,11 +10275,12 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
         if printer is not None:
             image_data = await _capture_snapshot_for_notification(printer_id, printer, log)
 
-        title = (
-            f"HMS auto-recovery still failing ({action.code})"
-            if repeat
-            else f"HMS auto-recovery needs attention ({action.code})"
-        )
+        if action.code == _CUTTER_CODE:
+            title = "Cutter pause requires inspection (0300_800B)"
+        elif repeat:
+            title = f"HMS auto-recovery still failing ({action.code})"
+        else:
+            title = f"HMS auto-recovery needs attention ({action.code})"
         log.warning("[HMS-RETRY] escalation printer %s: %s", printer_id, detail.replace("\n", " | "))
         await notification_service.on_printer_error(
             printer_id,
