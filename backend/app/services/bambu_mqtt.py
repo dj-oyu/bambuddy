@@ -6349,6 +6349,17 @@ class BambuMQTTClient:
         if self.state.state == "PAUSE" and any(
             getattr(e, "full_code", "") == "0300800B" for e in self.state.hms_errors
         ):
+            if not self.state.cutter_pause:
+                logger.warning(
+                    "[%s] Printer reported cutter pause 0300800B (job=%s, previous_state=%s, stage=%s, layer=%s, "
+                    "progress=%s%%)",
+                    self.serial_number,
+                    self.state.subtask_id,
+                    _previous_state,
+                    self.state.stg_cur,
+                    self.state.layer_num,
+                    self.state.progress,
+                )
             self.state.cutter_pause = True
         if "print_error" in data:
             if data["print_error"] == 0x0300800B:

@@ -8,7 +8,7 @@ import pytest
 
 from backend.app import main
 from backend.app.services.bambu_mqtt import BambuMQTTClient
-from backend.app.services.hms_retry import ESCALATE, HmsRetryTracker
+from backend.app.services.hms_retry import ESCALATE, RECOVERED, HmsRetryTracker
 
 MISMATCHES = [{"attr": 0x05010400, "code": 0x10044}, {"attr": 0x05000400, "code": 0x10044}]
 CUTTER = "0300_800B"
@@ -142,6 +142,46 @@ def test_zero_after_pause_is_not_return_confirmation(client):
     client._client.publish.assert_not_called()
     client._update_state({"gcode_state": "RUNNING"})
     assert not main._cutter_guarded(client.state)
+
+
+@pytest.mark.asyncio
+async def test_pause_alert_stays_open_until_the_printer_reports_running(client, monkeypatch):
+    monkeypatch.setattr(main, "_CUTTER_CLEAR_ENABLED", False)
+    tracker = HmsRetryTracker(absent_grace_s=1)
+
+    async def tick(now):
+        status = client.state
+        present, blockers = main._hms_status_inputs(status)
+        hold = await main._guard_cutter_pause(1, status, present)
+        return tracker.tick(
+            1,
+            now=now,
+            connected=status.connected,
+            print_active=True,
+            autoclear_present=present,
+            other_serious=blockers,
+            hold_reason=hold,
+        )
+
+    client._update_state({"print_error": 0, "hms": []})
+    assert [action.kind for action in await tick(1)] == [ESCALATE]
+    tracker.mark_notified(1, CUTTER)
+    assert not await tick(10)
+
+    client._update_state({"gcode_state": "RUNNING", "total_layer_num": 10})
+    assert [action.kind for action in await tick(11)] == [RECOVERED]
+    client._client.publish.assert_not_called()
+
+
+def test_cutter_pause_log_includes_firmware_stage_once(client, caplog):
+    client._update_state({"gcode_state": "RUNNING", "print_error": 0})
+    report = dict(REPORT, stg_cur=4, layer_num=0, mc_percent=0)
+    client._update_state(report)
+    client._update_state(report)
+
+    entries = [record.message for record in caplog.records if "Printer reported cutter pause" in record.message]
+    assert len(entries) == 1
+    assert "job=12345, previous_state=RUNNING, stage=4, layer=0, progress=0" in entries[0]
 
 
 @pytest.mark.asyncio
