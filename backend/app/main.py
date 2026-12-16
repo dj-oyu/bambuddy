@@ -1711,6 +1711,8 @@ async def forget_printer(printer_id: int) -> None:
         _ams_index_only_logged.discard(key)
     for key in [key for key in _hms_auto_clear_attempts if key[0] == printer_id]:
         del _hms_auto_clear_attempts[key]
+    for key in [key for key in _cutter_auto_resume_state if key[0] == printer_id]:
+        del _cutter_auto_resume_state[key]
     for key in [key for key in _ams_alarm_cooldown if key.split(":", 1)[0] == str(printer_id)]:
         del _ams_alarm_cooldown[key]
 
