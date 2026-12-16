@@ -25,6 +25,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(main.app_settings, "base_dir", tmp_path)
     monkeypatch.setattr(main, "_HMS_AUTO_CLEAR_CODES", {CUTTER, "0500_409D"})
     monkeypatch.setattr(main, "_CUTTER_CLEAR_ENABLED", True)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME", False)
+    main._cutter_auto_resume_state.clear()
     monkeypatch.setenv("BAMBUDDY_HMS_BMCU_MISMATCH_COMPANIONS", "1")
     monkeypatch.setattr(main.printer_manager, "get_client", lambda _pid: c)
     return c
@@ -116,6 +118,8 @@ async def test_disable_switches_and_allowlist(client, monkeypatch):
     monkeypatch.setattr(main, "_CUTTER_CLEAR_ENABLED", False)
     await observe(client)
     monkeypatch.setattr(main, "_CUTTER_CLEAR_ENABLED", True)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME", False)
+    main._cutter_auto_resume_state.clear()
     monkeypatch.setattr(main, "_HMS_AUTO_CLEAR_CODES", set())
     await observe(client)
     client._client.publish.assert_not_called()
@@ -221,3 +225,31 @@ async def test_unwritable_reservation_blocks_publish(client, tmp_path):
     (tmp_path / "cutter-clears").touch()
     await observe(client)
     client._client.publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cutter_auto_resume_clears_and_resumes(client, monkeypatch):
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME", True)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME_DELAY_S", 0)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME_COOLDOWN_S", 0)
+    client._update_state({"hms": MISMATCHES})
+    hold = await main._guard_cutter_pause(1, client.state, {CUTTER: 2})
+    assert "auto-resume sent" in hold
+    cmds = [json.loads(c.args[1])["print"]["command"] for c in client._client.publish.call_args_list]
+    assert cmds == ["clean_print_error", "resume"]
+
+
+@pytest.mark.asyncio
+async def test_cutter_auto_resume_cap_and_other_error_block(client, monkeypatch):
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME", True)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME_DELAY_S", 0)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME_COOLDOWN_S", 0)
+    monkeypatch.setattr(main, "_CUTTER_AUTO_RESUME_MAX", 1)
+    client._update_state({"hms": MISMATCHES})
+    await main._guard_cutter_pause(1, client.state, {CUTTER: 2})
+    hold = await main._guard_cutter_pause(1, client.state, {CUTTER: 2})
+    assert "limit reached" in hold
+    # A different real error blocks auto-resume entirely.
+    main._cutter_auto_resume_state.clear()
+    client._update_state({"hms": [{"attr": 0x07004500, "code": 0x20001}]})
+    assert main._cutter_auto_resume_eligible(client.state) is None
