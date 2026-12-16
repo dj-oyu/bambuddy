@@ -604,7 +604,17 @@ _HMS_AUTO_CLEAR_CODES = {
 # before (fail-safe fallback for upstream-merge accidents).
 _HMS_RETRY_ENABLED = os.environ.get("BAMBUDDY_HMS_RETRY", "1") != "0"
 _CUTTER_CODE = "0300_800B"
-_CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "1") == "1"
+# Keep the printer's prompt visible by default so the operator can inspect and resume.
+_CUTTER_CLEAR_ENABLED = os.environ.get("BAMBUDDY_HMS_CUTTER_CLEAR", "0") == "1"
+# 2026-12-16 user instruction: 0300800B is a known false positive on this
+# A1 mini (BMCU AMS); auto-resume it instead of leaving prints stopped.
+# Disable with BAMBUDDY_HMS_CUTTER_AUTO_RESUME=0.
+_CUTTER_AUTO_RESUME = os.environ.get("BAMBUDDY_HMS_CUTTER_AUTO_RESUME", "1") != "0"
+_CUTTER_AUTO_RESUME_MAX = int(os.environ.get("BAMBUDDY_HMS_CUTTER_AUTO_RESUME_MAX", "10"))
+_CUTTER_AUTO_RESUME_DELAY_S = float(os.environ.get("BAMBUDDY_HMS_CUTTER_AUTO_RESUME_DELAY_S", "20"))
+_CUTTER_AUTO_RESUME_COOLDOWN_S = float(os.environ.get("BAMBUDDY_HMS_CUTTER_AUTO_RESUME_COOLDOWN_S", "60"))
+# {(printer_id, job): {"attempts": int, "last": float, "first_seen": float}}
+_cutter_auto_resume_state: dict = {}
 _BMCU_MISMATCH_CODES = frozenset({"0500040000010044", "0501040000010044"})
 _HMS_RETRY_TICK_S = float(os.environ.get("BAMBUDDY_HMS_RETRY_TICK_S", "15"))
 # After an HMS auto-clear with nothing to resume, the requeue helper polls the
@@ -1701,6 +1711,8 @@ async def forget_printer(printer_id: int) -> None:
         _ams_index_only_logged.discard(key)
     for key in [key for key in _hms_auto_clear_attempts if key[0] == printer_id]:
         del _hms_auto_clear_attempts[key]
+    for key in [key for key in _cutter_auto_resume_state if key[0] == printer_id]:
+        del _cutter_auto_resume_state[key]
     for key in [key for key in _ams_alarm_cooldown if key.split(":", 1)[0] == str(printer_id)]:
         del _ams_alarm_cooldown[key]
 
@@ -10138,6 +10150,15 @@ def _hms_status_inputs(status) -> tuple[dict[str, int], list[str]]:
             except Exception:
                 desc = None
             other_serious.append(f"{short} (sev {err.severity}): {desc or 'no description'}")
+    # Keep the episode open if the firmware clears print_error while still
+    # paused. Use the latch for tracking only; _cutter_clear_job still
+    # requires a fresh matching error before any command can be sent.
+    if (
+        _CUTTER_CODE in _HMS_AUTO_CLEAR_CODES
+        and getattr(status, "state", None) == "PAUSE"
+        and getattr(status, "cutter_pause", False) is True
+    ):
+        autoclear_present.setdefault(_CUTTER_CODE, 2)
     return autoclear_present, other_serious
 
 
@@ -10185,9 +10206,78 @@ def _reserve_cutter_clear(printer_id: int, job: str) -> bool:
     return True
 
 
+def _cutter_auto_resume_eligible(status) -> str | None:
+    """Job id if this pause is solely the 0300800B false positive, else None.
+    Any other HMS error (besides known BMCU mismatch notices) blocks it."""
+    if not _CUTTER_AUTO_RESUME:
+        return None
+    if not status.connected or status.state != "PAUSE" or not status.cutter_pause:
+        return None
+    job = str(status.subtask_id)
+    if not job.isascii() or not job.isdecimal() or len(job) > 32 or not int(job):
+        return None
+    for error in status.hms_errors:
+        if error.full_code in _BMCU_MISMATCH_CODES:
+            continue
+        if error.full_code != "0300800B":
+            return None
+    return job
+
+
+async def _maybe_cutter_auto_resume(printer_id: int, status) -> str | None:
+    """Auto-resume the cutter false-positive pause. Returns hold reason, or
+    None when not eligible (caller falls back to manual-recovery hold)."""
+    job = _cutter_auto_resume_eligible(status)
+    if job is None:
+        return None
+    log = logging.getLogger(__name__)
+    now = time.monotonic()
+    # Prune state for other jobs of this printer.
+    for key in [k for k in _cutter_auto_resume_state if k[0] == printer_id and k[1] != job]:
+        del _cutter_auto_resume_state[key]
+    st = _cutter_auto_resume_state.setdefault((printer_id, job), {"attempts": 0, "last": 0.0, "first_seen": now})
+    if st["attempts"] >= _CUTTER_AUTO_RESUME_MAX:
+        return (
+            f"cutter auto-resume limit reached ({st['attempts']}/{_CUTTER_AUTO_RESUME_MAX} "
+            "for this job); manual inspection and resume required"
+        )
+    # Delay after the report so the lever can settle; cutter_report_at is
+    # refreshed by fresh print_error reports, first_seen covers latch-only.
+    since = status.cutter_report_at or st["first_seen"]
+    if now - since < _CUTTER_AUTO_RESUME_DELAY_S:
+        return "cutter false positive; auto-resume pending"
+    if st["last"] and now - st["last"] < _CUTTER_AUTO_RESUME_COOLDOWN_S:
+        return "cutter false positive; auto-resume cooldown"
+    client = printer_manager.get_client(printer_id)
+    if not client or client.state is not status or _cutter_auto_resume_eligible(client.state) != job:
+        return "cutter false positive; auto-resume pending"
+    st["attempts"] += 1
+    st["last"] = now
+    log.warning(
+        "[HMS] 0300_800B cutter false positive on printer %s job %s: auto-resume attempt %d/%d (clear + resume)",
+        printer_id,
+        job,
+        st["attempts"],
+        _CUTTER_AUTO_RESUME_MAX,
+    )
+    try:
+        client.clear_hms_errors(preserve_report=True)
+        await asyncio.sleep(2)
+        sent = client.resume_print()
+    except Exception:
+        log.exception("[HMS] Cutter auto-resume failed on printer %s", printer_id)
+        sent = False
+    return (
+        f"cutter auto-resume {'sent' if sent else 'send failed'} (attempt {st['attempts']}/{_CUTTER_AUTO_RESUME_MAX})"
+    )
+
+
 async def _guard_cutter_pause(printer_id: int, status, present: dict[str, int]) -> str:
     if not present or not _cutter_guarded(status):
         return ""
+    auto = await _maybe_cutter_auto_resume(printer_id, status)
+    if auto is not None:
+        return auto
     # A clean_print_error ACK, print_error=0, missing HMS, and a catalog
     # RESUME button are all insufficient evidence of physical cutter return.
     # Keep the ordinary retry tracker in HELD for the entire pause.
@@ -10232,8 +10322,9 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
 
         lines = [f"HMS {action.code}: {description or 'no description'}"]
         if action.code == _CUTTER_CODE:
-            lines.append(f"Auto-resume HELD: {action.blocked_reason}")
-            lines.append("Check the cutter and resume manually only after verifying its return.")
+            lines.append(action.blocked_reason)
+            lines.append("Check that the cutter lever has returned, then use Resume on the printer or in Bambuddy.")
+            lines.append(f"API resume: POST /api/v1/printers/{printer_id}/print/resume")
         elif action.blocked_reason:
             lines.append(f"Auto-retry HELD: {action.blocked_reason}")
             lines.append("Not clearing errors / dispatching while the printer reports a serious fault.")
@@ -10264,11 +10355,12 @@ async def _notify_hms_escalation(printer_id: int, action) -> None:
         if printer is not None:
             image_data = await _capture_snapshot_for_notification(printer_id, printer, log)
 
-        title = (
-            f"HMS auto-recovery still failing ({action.code})"
-            if repeat
-            else f"HMS auto-recovery needs attention ({action.code})"
-        )
+        if action.code == _CUTTER_CODE:
+            title = "Cutter pause requires inspection (0300_800B)"
+        elif repeat:
+            title = f"HMS auto-recovery still failing ({action.code})"
+        else:
+            title = f"HMS auto-recovery needs attention ({action.code})"
         log.warning("[HMS-RETRY] escalation printer %s: %s", printer_id, detail.replace("\n", " | "))
         await notification_service.on_printer_error(
             printer_id,
@@ -10536,10 +10628,12 @@ def start_hms_retry_watch() -> None:
     if _HMS_RETRY_ENABLED and _hms_retry_task is None:
         _hms_retry_task = asyncio.create_task(_hms_retry_loop())
         logging.getLogger(__name__).info(
-            "HMS retry watch started (tick %.0fs, codes: %s, cutter clear once=%s, cutter resume=held)",
+            "HMS retry watch started (tick %.0fs, codes: %s, cutter clear once=%s, cutter auto-resume=%s max=%d)",
             _HMS_RETRY_TICK_S,
             ",".join(sorted(_HMS_AUTO_CLEAR_CODES)) or "none",
             _CUTTER_CLEAR_ENABLED and _CUTTER_CODE in _HMS_AUTO_CLEAR_CODES,
+            _CUTTER_AUTO_RESUME,
+            _CUTTER_AUTO_RESUME_MAX,
         )
 
 
