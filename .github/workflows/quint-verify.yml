@@ -1,0 +1,55 @@
+name: quint-verify
+
+# Checks the bambuddy cutter auto-resume policy spec (formal/).
+on:
+  push:
+    paths:
+      - formal/cutter_auto_resume.qnt
+      - .github/workflows/quint-verify.yml
+      - backend/app/main.py
+      - backend/app/services/bambu_mqtt.py
+  pull_request:
+    paths:
+      - formal/cutter_auto_resume.qnt
+      - .github/workflows/quint-verify.yml
+      - backend/app/main.py
+      - backend/app/services/bambu_mqtt.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # `quint verify` runs Apalache, which (0.62.x) needs Java 21.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install quint
+        run: npm install --global @informalsystems/quint@0.35.0
+
+      - name: Typecheck
+        run: quint typecheck formal/cutter_auto_resume.qnt
+
+      # All `invariant` declarations of the spec are checked (bounded, exhaustive
+      # up to --max-steps). Any counterexample or deadlock fails the job.
+      - name: Verify invariants
+        run: quint verify --max-steps=40 formal/cutter_auto_resume.qnt
+
+      # Liveness-ish: both resolution outcomes must be reachable up to the same
+      # bound, so the invariants above cannot pass vacuously.
+      - name: Check that resume and escalation are reachable
+        run: |
+          quint verify --max-steps=40 --no-invariant --observation=autoResumeHappens formal/cutter_auto_resume.qnt
+          quint verify --max-steps=40 --no-invariant --observation=escalateAtCapHappens formal/cutter_auto_resume.qnt

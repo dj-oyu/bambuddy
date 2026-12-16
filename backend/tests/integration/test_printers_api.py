@@ -839,6 +839,32 @@ class TestPrintersAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_status_reports_cutter_pause_after_error_clears(self, async_client: AsyncClient, printer_factory):
+        from unittest.mock import patch
+
+        from backend.app.services.bambu_mqtt import BambuMQTTClient
+
+        printer = await printer_factory()
+        client = BambuMQTTClient(ip_address="192.0.2.1", serial_number="TESTCUT", access_code="test")
+        client.state.connected = True
+        client._update_state({"gcode_state": "PAUSE", "print_error": 0x0300800B})
+        client._update_state({"print_error": 0})
+
+        with patch("backend.app.api.routes.printers.printer_manager") as manager:
+            manager.get_status.return_value = client.state
+            manager.is_awaiting_plate_clear.return_value = False
+            url = f"/api/v1/printers/{printer.id}/status"
+            paused = await async_client.get(url)
+            client._update_state({"gcode_state": "RUNNING"})
+            running = await async_client.get(url)
+
+        assert paused.status_code == running.status_code == 200
+        assert paused.json()["hms_errors"] == []
+        assert paused.json()["cutter_pause"] is True
+        assert running.json()["cutter_pause"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_get_printer_status_includes_fila_switch_when_installed(
         self, async_client: AsyncClient, printer_factory, db_session
     ):

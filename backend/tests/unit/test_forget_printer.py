@@ -74,6 +74,7 @@ def _entries(printer_id: int) -> dict[str, tuple]:
         "_unauthorized_print_kill_sent": (printer_id, None),
         "_kill_switch_notification_tasks": (printer_id, _sleeper()),
         "_hms_auto_clear_attempts": ((printer_id, "0300_0001"), [1.0]),
+        "_cutter_auto_resume_state": ((printer_id, "job"), {"attempts": 1}),
         "_stall_episodes": (printer_id, {"since": 1.0}),
         "_stall_prev_state": (printer_id, "RUNNING"),
         "_notified_hms_errors": (printer_id, {"0300_0001": 1.0}),

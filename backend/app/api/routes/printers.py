@@ -1100,6 +1100,7 @@ async def _printer_status(db: AsyncSession, printer: Printer) -> PrinterStatus:
         temperatures=temperatures,
         cover_url=cover_url,
         hms_errors=hms_errors,
+        cutter_pause=state.connected and state.state == "PAUSE" and state.cutter_pause,
         ams=ams_units,
         ams_exists=ams_exists,
         vt_tray=vt_tray,
