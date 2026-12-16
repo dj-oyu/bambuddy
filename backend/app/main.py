@@ -10233,9 +10233,7 @@ async def _maybe_cutter_auto_resume(printer_id: int, status) -> str | None:
     # Prune state for other jobs of this printer.
     for key in [k for k in _cutter_auto_resume_state if k[0] == printer_id and k[1] != job]:
         del _cutter_auto_resume_state[key]
-    st = _cutter_auto_resume_state.setdefault(
-        (printer_id, job), {"attempts": 0, "last": 0.0, "first_seen": now}
-    )
+    st = _cutter_auto_resume_state.setdefault((printer_id, job), {"attempts": 0, "last": 0.0, "first_seen": now})
     if st["attempts"] >= _CUTTER_AUTO_RESUME_MAX:
         return (
             f"cutter auto-resume limit reached ({st['attempts']}/{_CUTTER_AUTO_RESUME_MAX} "
@@ -10254,9 +10252,11 @@ async def _maybe_cutter_auto_resume(printer_id: int, status) -> str | None:
     st["attempts"] += 1
     st["last"] = now
     log.warning(
-        "[HMS] 0300_800B cutter false positive on printer %s job %s: "
-        "auto-resume attempt %d/%d (clear + resume)",
-        printer_id, job, st["attempts"], _CUTTER_AUTO_RESUME_MAX,
+        "[HMS] 0300_800B cutter false positive on printer %s job %s: auto-resume attempt %d/%d (clear + resume)",
+        printer_id,
+        job,
+        st["attempts"],
+        _CUTTER_AUTO_RESUME_MAX,
     )
     try:
         client.clear_hms_errors(preserve_report=True)
@@ -10266,8 +10266,7 @@ async def _maybe_cutter_auto_resume(printer_id: int, status) -> str | None:
         log.exception("[HMS] Cutter auto-resume failed on printer %s", printer_id)
         sent = False
     return (
-        f"cutter auto-resume {'sent' if sent else 'send failed'} "
-        f"(attempt {st['attempts']}/{_CUTTER_AUTO_RESUME_MAX})"
+        f"cutter auto-resume {'sent' if sent else 'send failed'} (attempt {st['attempts']}/{_CUTTER_AUTO_RESUME_MAX})"
     )
 
 
