@@ -6,10 +6,14 @@ on:
     paths:
       - formal/cutter_auto_resume.qnt
       - .github/workflows/quint-verify.yml
+      - backend/app/main.py
+      - backend/app/services/bambu_mqtt.py
   pull_request:
     paths:
       - formal/cutter_auto_resume.qnt
       - .github/workflows/quint-verify.yml
+      - backend/app/main.py
+      - backend/app/services/bambu_mqtt.py
   workflow_dispatch:
 
 permissions:
