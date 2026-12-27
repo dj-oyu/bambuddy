@@ -8,9 +8,10 @@ import os
 import time
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from backend.app.models.bmcu_binary import (
+    REHYDRATE_KINDS_SQL,
     BMCUBinaryAlarmOutbox,
     BMCUBinaryBoot,
     BMCUBinaryControlResult,
@@ -492,6 +493,7 @@ class BinaryPersistence:
         starve a quiet one out of ever being restored.
         """
         conditions = [
+            text(REHYDRATE_KINDS_SQL),
             BMCUBinaryRecord.message_type == MessageType.BMCU_FRAME,
             BMCUBinaryRecord.raw_bmcu_frame.isnot(None),
             BMCUBinaryRecord.bmcu_kind == kind,
@@ -517,22 +519,38 @@ class BinaryPersistence:
                 return semantic, row.server_received_at
         return None, None
 
+    async def _restorable_links(self, db) -> list[tuple[str, int]]:
+        """Every (device, link) with a stored HELLO, STATUS or FULL_STATUS frame.
+
+        Two index seeks per link: a GROUP BY would read every row of the index,
+        and so does SQLite for ``(device_id, link_index) > (?, ?)``, which it
+        seeks by the first column only.
+        """
+        first = (
+            select(BMCUBinaryRecord.device_id, BMCUBinaryRecord.link_index)
+            .where(text(REHYDRATE_KINDS_SQL))
+            .order_by(BMCUBinaryRecord.device_id, BMCUBinaryRecord.link_index)
+            .limit(1)
+        )
+        links: list[tuple[str, int]] = []
+        row = (await db.execute(first)).first()
+        while row is not None:
+            device_id, link_index = row
+            links.append((device_id, link_index))
+            row = (
+                await db.execute(
+                    first.where(BMCUBinaryRecord.device_id == device_id, BMCUBinaryRecord.link_index > link_index)
+                )
+            ).first() or (await db.execute(first.where(BMCUBinaryRecord.device_id > device_id))).first()
+        return links
+
     async def rehydrate_current_state(self) -> None:
         """Restore latest decoded per-link state before accepting Pico sessions."""
         async with self._session_factory() as db:
             self.rehydrated_boot_ids = dict(
                 (await db.execute(select(BMCUBinaryDevice.device_id, BMCUBinaryDevice.pico_boot_id))).all()
             )
-            links = (
-                await db.execute(
-                    select(BMCUBinaryRecord.device_id, BMCUBinaryRecord.link_index)
-                    .where(
-                        BMCUBinaryRecord.message_type == MessageType.BMCU_FRAME,
-                        BMCUBinaryRecord.raw_bmcu_frame.isnot(None),
-                    )
-                    .group_by(BMCUBinaryRecord.device_id, BMCUBinaryRecord.link_index)
-                )
-            ).all()
+            links = await self._restorable_links(db)
             now_m, now = time.monotonic(), _utcnow()
             for device_id, link_index in links:
                 key = (device_id, link_index)
@@ -568,16 +586,20 @@ class BinaryPersistence:
                     self.last_hello[key] = hello
             # No BMCU boot id exists on the wire, so the HELLO count stands in
             # for a boot session. Seed it from history to stay monotonic across
-            # bambuddy restarts.
-            epochs = (
-                await db.execute(
-                    select(BMCUBinaryRecord.device_id, func.count())
-                    .where(
-                        BMCUBinaryRecord.message_type == MessageType.BMCU_FRAME,
-                        BMCUBinaryRecord.bmcu_kind == 1,
+            # bambuddy restarts. Counted per link to stay an index seek.
+            epochs: dict[str, int] = {}
+            for device_id, link_index in links:
+                count = (
+                    await db.execute(
+                        select(func.count()).where(
+                            text(REHYDRATE_KINDS_SQL),
+                            BMCUBinaryRecord.device_id == device_id,
+                            BMCUBinaryRecord.link_index == link_index,
+                            BMCUBinaryRecord.bmcu_kind == 1,
+                            BMCUBinaryRecord.message_type == MessageType.BMCU_FRAME,
+                        )
                     )
-                    .group_by(BMCUBinaryRecord.device_id)
-                )
-            ).all()
-            for device_id, count in epochs:
-                self.bmcu_hello_epoch[device_id] = int(count or 0)
+                ).scalar_one()
+                if count:
+                    epochs[device_id] = epochs.get(device_id, 0) + count
+            self.bmcu_hello_epoch.update(epochs)
