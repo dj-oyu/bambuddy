@@ -2,10 +2,16 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
+
+# HELLO, STATUS and FULL_STATUS: the BMCU kinds a restart restores the live view
+# from. EVENT frames are nearly all of the table, so an index of only these stays
+# small. SQLite uses a partial index only for a query that repeats its WHERE
+# term, so the model, the migration and the queries all take it from here.
+REHYDRATE_KINDS_SQL = "bmcu_kind IN (1, 2, 115)"
 
 
 class BMCUBinaryDevice(Base):
@@ -74,6 +80,15 @@ class BMCUBinaryRecord(Base):
         UniqueConstraint("device_id", "pico_boot_id", "transport_sequence", name="uq_bmcu_binary_identity"),
         Index("ix_bmcu_binary_device_time", "device_id", "server_received_at"),
         Index("ix_bmcu_binary_device_kind", "device_id", "message_type", "server_received_at"),
+        Index(
+            "ix_bmcu_binary_rehydrate",
+            "device_id",
+            "link_index",
+            "bmcu_kind",
+            "server_received_at",
+            sqlite_where=text(REHYDRATE_KINDS_SQL),
+            postgresql_where=text(REHYDRATE_KINDS_SQL),
+        ),
     )
 
 
