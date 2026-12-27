@@ -41,8 +41,8 @@ If you sponsor and your name isn't here within 48h, please write an email to mar
 - [@freifunk-bamberg](https://github.com/freifunk-bamberg)
 - [@davisgoodmanv](https://github.com/davisgoodman)
 - [@Heidelberger2000](https://github.com/Heidelberger2000)
-- [@Xethm81](https://github.com/Xethm81)
 - [@JmanB52D](https://github.com/JmanB52D)
+- [@Justmehol](https://github.com/Justmehol)
 
 ## Backers ($5/mo+)
 
@@ -74,6 +74,11 @@ If you sponsor and your name isn't here within 48h, please write an email to mar
 - [@frantiseklorenc](https://github.com/frantiseklorenc)
 - [@jsstone88-oss](https://github.com/jsstone88-oss)
 - [@meffertf](https://github.com/meffertf)
+- [@schaukel](https://github.com/schaukel)
+- [@joachimdalen](https://github.com/joachimdalen)
+- [@FalconFour](https://github.com/FalconFour)
+- [@AlexGadd](https://github.com/AlexGadd)
+
 ---
 
 ## One-time and historical supporters
