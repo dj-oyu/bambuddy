@@ -5755,6 +5755,15 @@ async def _run_migrations(conn):
         "ALTER TABLE bmcu_binary_boots ADD COLUMN newest_available_sequence "
         "VARCHAR(20) NOT NULL DEFAULT '00000000000000000000'",
     )
+    # Restoring the BMCU live view at startup read the whole telemetry table
+    # about nine times without this index. Reads the table once, when built.
+    from backend.app.models.bmcu_binary import REHYDRATE_KINDS_SQL
+
+    await _safe_execute(
+        conn,
+        "CREATE INDEX IF NOT EXISTS ix_bmcu_binary_rehydrate ON bmcu_binary_records "
+        f"(device_id, link_index, bmcu_kind, server_received_at) WHERE {REHYDRATE_KINDS_SQL}",
+    )
 
     # Migration: per-file print progress inside a project (#1897).
     # - print_archives.library_file_id: which library file a queued run was
